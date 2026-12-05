@@ -2,6 +2,8 @@
 
 Full-stack hybrid document redaction and text extraction proof-of-concept pairing **Apryse WebViewer (React + Vite)** on the client with **Apryse Server SDK (PDFNet / Python FastAPI)** on the backend.
 
+![Apryse Intake & Compliance PoC Demo](docs/demo.png)
+
 ## Architecture
 
 1. **Client-Side Interactive Markup (`frontend/src/App.jsx`):** Loads PDF or Office documents in Apryse WebViewer, captures manual redaction regions via `annotationChanged` without flattening them in the browser, and sends the file alongside PII regex presets (Emails, IBAN, DNI/NIE) to the backend.
