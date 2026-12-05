@@ -34,26 +34,28 @@ export default function App() {
       instanceRef.current = instance;
       instance.UI.enableElements(['toolbarGroup-Redact']);
       instance.UI.setToolbarGroup('toolbarGroup-Redact');
-   instance.Core.annotationManager.addEventListener('annotationChanged', () => {
-     const list = [
-       ...(instance.Core.annotationManager.getRedactionList ? instance.Core.annotationManager.getRedactionList() : []),
-       ...instance.Core.annotationManager.getAnnotationsList(),
-     ];
-     const unique = Array.from(new Set(list)).filter(
-       (a) =>
-         (a.ToolName || '').includes('Redaction') ||
-         (a.Subject || '').toLowerCase().includes('redact') ||
-         a.constructor?.name?.includes('Redaction')
-     );
-     boxesRef.current = unique.map((a) => ({
-       page: Number(a.PageNumber || 1),
-       x: Number(a.X ?? a.getRect?.().x1 ?? 0),
-       y: Number(a.Y ?? a.getRect?.().y1 ?? 0),
-       width: Number(a.Width ?? ((a.getRect?.().x2 ?? 0) - (a.getRect?.().x1 ?? 0))),
-       height: Number(a.Height ?? ((a.getRect?.().y2 ?? 0) - (a.getRect?.().y1 ?? 0))),
-     }));
-     console.log('LIVE_REDACTION_BOXES:', boxesRef.current);
-   });
+
+      instance.Core.annotationManager.addEventListener('annotationChanged', () => {
+        const list = [
+          ...(instance.Core.annotationManager.getRedactionList
+            ? instance.Core.annotationManager.getRedactionList()
+            : []),
+          ...instance.Core.annotationManager.getAnnotationsList(),
+        ];
+        const unique = Array.from(new Set(list)).filter(
+          (a) =>
+            (a.ToolName || '').includes('Redaction') ||
+            (a.Subject || '').toLowerCase().includes('redact') ||
+            a.constructor?.name?.includes('Redaction')
+        );
+        boxesRef.current = unique.map((a) => ({
+          page: Number(a.PageNumber || 1),
+          x: Number(a.X ?? a.getRect?.().x1 ?? 0),
+          y: Number(a.Y ?? a.getRect?.().y1 ?? 0),
+          width: Number(a.Width ?? ((a.getRect?.().x2 ?? 0) - (a.getRect?.().x1 ?? 0))),
+          height: Number(a.Height ?? ((a.getRect?.().y2 ?? 0) - (a.getRect?.().y1 ?? 0))),
+        }));
+      });
     });
   }, []);
 
@@ -62,6 +64,7 @@ export default function App() {
     if (!file || !instanceRef.current) return;
     setSelectedFile(file);
     setResult(null);
+    boxesRef.current = [];
     instanceRef.current.UI.loadDocument(file, { filename: file.name });
   };
 
@@ -69,18 +72,24 @@ export default function App() {
     if (!instanceRef.current) return;
     setLoading(true);
     try {
-      const { documentViewer, annotationManager, Annotations } = instanceRef.current.Core;
+      const { documentViewer } = instanceRef.current.Core;
       const doc = documentViewer.getDocument();
       setResult(null);
-      const redactionAnnots = annotationManager.getRedactionList ? annotationManager.getRedactionList() : [];
-      const manualBoxes = redactionAnnots.map((a) => ({ page: a.PageNumber, x: a.X, y: a.Y, width: a.Width, height: a.Height }));
-      console.log("REDACTION_LIST:", redactionAnnots, manualBoxes);
-      const data = await doc.getFileData({ xfdfString: '' });
-      const blob = new Blob([data], { type: 'application/pdf' });
+
       const filename = selectedFile?.name || 'demo-annotated.pdf';
+      const baseName = filename.replace(/\.[^.]+$/, '');
+      const outFilename = `redacted_${baseName}.pdf`;
 
       const formData = new FormData();
-      formData.append('file', blob, filename);
+      if (selectedFile) {
+        // Send original PDF or Office file directly so backend converts & scrubs in memory
+        formData.append('file', selectedFile, filename);
+      } else {
+        const data = await doc.getFileData({ xfdfString: '' });
+        const blob = new Blob([data], { type: 'application/pdf' });
+        formData.append('file', blob, filename);
+      }
+
       formData.append('redact_pattern', pattern);
       formData.append('manual_redactions', JSON.stringify(boxesRef.current));
 
@@ -93,13 +102,15 @@ export default function App() {
         throw new Error(errText || `HTTP ${response.status}`);
       }
       const json = await response.json();
-      setResult(json);
+      setResult({ ...json, outFilename });
 
       const binary = atob(json.processed_pdf_base64);
       const bytes = new Uint8Array(binary.length);
       for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
       const processedBlob = new Blob([bytes], { type: 'application/pdf' });
-      instanceRef.current.UI.loadDocument(processedBlob, { filename: `redacted_${filename}` });
+
+      boxesRef.current = [];
+      instanceRef.current.UI.loadDocument(processedBlob, { filename: outFilename });
     } catch (err) {
       alert(`Processing failed: ${err.message}`);
     } finally {
@@ -117,9 +128,14 @@ export default function App() {
 
         <div style={{ marginTop: '16px' }}>
           <label style={{ display: 'block', fontSize: '13px', fontWeight: 'bold', marginBottom: '6px' }}>
-            1. Upload PDF (or use default demo):
+            1. Upload PDF or Office Doc (or use default demo):
           </label>
-          <input type="file" accept="application/pdf" onChange={handleFileChange} style={{ width: '100%', fontSize: '12px' }} />
+          <input
+            type="file"
+            accept=".pdf,.docx,.xlsx,.pptx,.doc"
+            onChange={handleFileChange}
+            style={{ width: '100%', fontSize: '12px' }}
+          />
         </div>
 
         <div style={{ marginTop: '16px' }}>
@@ -186,7 +202,7 @@ export default function App() {
         {result && (
           <a
             href={`data:application/pdf;base64,${result.processed_pdf_base64}`}
-            download={`redacted_${result.filename}`}
+            download={result.outFilename}
             style={{
               display: 'block',
               textAlign: 'center',
@@ -206,8 +222,10 @@ export default function App() {
 
         {result && (
           <div style={{ marginTop: '14px', padding: '12px', background: '#f8fafc', color: '#0f172a', borderRadius: '6px', fontSize: '12px' }}>
-            <div><strong>Pages:</strong> {result.page_count}</div>
+            <div><strong>Source Format:</strong> {result.source_format?.toUpperCase()}</div>
+            <div style={{ marginTop: '4px' }}><strong>Pages:</strong> {result.page_count}</div>
             <div style={{ marginTop: '4px' }}><strong>Permanent Redactions Applied:</strong> {result.redaction_count}</div>
+            <div style={{ marginTop: '4px' }}><strong>Metadata Scrubbed:</strong> {result.metadata_scrubbed ? 'Yes' : 'No'}</div>
             <div style={{ marginTop: '8px', fontWeight: 'bold' }}>Extracted Text Preview:</div>
             <pre style={{ whiteSpace: 'pre-wrap', maxHeight: '220px', overflowY: 'auto', background: '#e2e8f0', padding: '8px', borderRadius: '4px', marginTop: '4px', fontSize: '11px' }}>
               {result.extracted_text_preview}
